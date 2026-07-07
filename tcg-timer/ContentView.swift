@@ -43,22 +43,24 @@ struct ContentView: View {
             }
         }
         .confirmationDialog(
-            "",
+            "リセットしますか？",
             isPresented: $isResetConfirmationPresented,
-            titleVisibility: .hidden
+            titleVisibility: .visible
         ) {
-            Button("↺", role: .destructive) {
+            Button("リセット", role: .destructive) {
                 timer.reset()
             }
-            .accessibilityLabel("リセット")
 
-            Button("×", role: .cancel) {}
-                .accessibilityLabel("キャンセル")
+            Button("キャンセル", role: .cancel) {}
         }
     }
 
     private var alertAccentColor: Color {
         timer.isDeviceVolumeMuted ? TCGTheme.warning : TCGTheme.gold
+    }
+
+    private var sliderAccentColor: Color {
+        timer.isDeviceVolumeMuted ? TCGTheme.warning : TCGTheme.goldDeep
     }
 
     private var volumeMeter: some View {
@@ -127,7 +129,7 @@ struct ContentView: View {
                     timer.stopFinalAlert()
                 } label: {
                     Image(systemName: "stop.fill")
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 28)
                 }
                 .accessibilityLabel("ストップ")
                 .buttonStyle(TCGButtonStyle(kind: .destructive, isWarning: timer.isDeviceVolumeMuted))
@@ -138,7 +140,7 @@ struct ContentView: View {
                         timer.toggleRunning()
                     } label: {
                         Image(systemName: timer.isRunning ? "pause.fill" : "play.fill")
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, minHeight: 28)
                     }
                     .accessibilityLabel(timer.primaryActionTitle)
                     .buttonStyle(TCGButtonStyle(kind: .primary, isWarning: timer.isDeviceVolumeMuted))
@@ -148,7 +150,7 @@ struct ContentView: View {
                         isResetConfirmationPresented = true
                     } label: {
                         Image(systemName: "arrow.counterclockwise")
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, minHeight: 28)
                     }
                     .accessibilityLabel("リセット")
                     .buttonStyle(TCGButtonStyle(kind: .secondary, isWarning: timer.isDeviceVolumeMuted))
@@ -167,14 +169,14 @@ struct ContentView: View {
                 .overlay(Color.white.opacity(0.18))
 
             alarmPicker(
-                title: "1",
+                title: "アラーム1",
                 selection: $timer.alarm1Minute,
                 isEnabled: timer.canUseAlarm1,
                 options: timer.alarm1Options
             )
 
             alarmPicker(
-                title: "2",
+                title: "アラーム2",
                 selection: $timer.alarm2Minute,
                 isEnabled: timer.canUseAlarm2,
                 options: timer.alarm2Options,
@@ -182,7 +184,7 @@ struct ContentView: View {
             )
 
             alarmPicker(
-                title: "3",
+                title: "アラーム3",
                 selection: $timer.alarm3Minute,
                 isEnabled: timer.canUseAlarm3,
                 options: timer.alarm3Options,
@@ -212,14 +214,13 @@ struct ContentView: View {
     private var durationPicker: some View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(systemName: "timer")
+                Label("試合時間", systemImage: "timer")
                     .font(.headline)
                     .foregroundStyle(.white.opacity(0.9))
-                    .accessibilityLabel("試合時間")
 
                 Spacer()
 
-                Text("\(timer.durationMinutes)")
+                Text("\(timer.durationMinutes)分")
                     .font(.headline.monospacedDigit())
                     .foregroundStyle(timer.isDeviceVolumeMuted ? TCGTheme.warning : TCGTheme.gold)
             }
@@ -229,8 +230,8 @@ struct ContentView: View {
                 in: 1...Double(MatchTimerViewModel.maximumDurationMinutes),
                 step: 1
             )
-            .tint(timer.isDeviceVolumeMuted ? TCGTheme.warning : TCGTheme.goldDeep)
-            .accessibilityValue("\(timer.durationMinutes)")
+            .tint(sliderAccentColor)
+            .accessibilityValue("\(timer.durationMinutes)分")
         }
     }
 
@@ -265,7 +266,7 @@ struct ContentView: View {
 
                 Text(alarmSelectionText(selection.wrappedValue, isEnabled: isEnabled))
                     .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(isEnabled ? TCGTheme.gold : .white.opacity(0.42))
+                    .foregroundStyle(alarmTimeTextColor(isEnabled: isEnabled))
             }
 
             Toggle("", isOn: optionalAlarmEnabledBinding(selection, options: options))
@@ -279,9 +280,9 @@ struct ContentView: View {
                     in: range,
                     step: 1
                 )
-                .disabled(!isEnabled || selection.wrappedValue == nil)
+                .allowsHitTesting(isEnabled && selection.wrappedValue != nil)
                 .opacity(selection.wrappedValue == nil ? 0.45 : 1)
-                .tint(timer.isDeviceVolumeMuted ? TCGTheme.warning : TCGTheme.goldDeep)
+                .tint(sliderAccentColor)
                 .accessibilityValue(alarmSelectionText(selection.wrappedValue, isEnabled: isEnabled))
             } else if selection.wrappedValue != nil {
                 Text("")
@@ -289,7 +290,7 @@ struct ContentView: View {
                     .foregroundStyle(.white.opacity(0.58))
                     .frame(maxWidth: .infinity, minHeight: 31, alignment: .leading)
             } else {
-                DisabledSliderPlaceholder()
+                DisabledSliderPlaceholder(accentColor: sliderAccentColor)
                     .frame(maxWidth: .infinity, minHeight: 31)
             }
 
@@ -305,7 +306,15 @@ struct ContentView: View {
             return ""
         }
 
-        return "\(minute)"
+        return "\(minute)分"
+    }
+
+    private func alarmTimeTextColor(isEnabled: Bool) -> Color {
+        guard isEnabled else {
+            return .white.opacity(0.42)
+        }
+
+        return timer.isDeviceVolumeMuted ? TCGTheme.warning : TCGTheme.gold
     }
 
     private func integerSliderBinding(_ value: Binding<Int>) -> Binding<Double> {
@@ -409,15 +418,17 @@ private struct PlaymatBackground: View {
 }
 
 private struct DisabledSliderPlaceholder: View {
+    let accentColor: Color
+
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(TCGTheme.gold.opacity(0.22))
+                    .fill(accentColor.opacity(0.22))
                     .frame(height: 4)
 
                 Circle()
-                    .fill(TCGTheme.gold.opacity(0.34))
+                    .fill(accentColor.opacity(0.34))
                     .frame(width: 22, height: 22)
                     .offset(x: max((geometry.size.width - 22) * 0.5, 0))
             }

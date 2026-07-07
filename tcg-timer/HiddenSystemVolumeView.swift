@@ -24,7 +24,7 @@ struct HiddenSystemVolumeView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: MPVolumeView, context: Context) {
-        context.coordinator.attach(uiView)
+        context.coordinator.refreshSliderIfNeeded()
     }
 
     final class Coordinator: NSObject {
@@ -47,24 +47,35 @@ struct HiddenSystemVolumeView: UIViewRepresentable {
         }
 
         func attach(_ volumeView: MPVolumeView) {
+            guard self.volumeView !== volumeView else {
+                refreshSliderIfNeeded()
+                return
+            }
+
             self.volumeView = volumeView
             resolveSlider()
             reportVolumeRepeatedly()
         }
 
-        private func resolveSlider() {
+        func refreshSliderIfNeeded() {
+            resolveSlider()
+        }
+
+        @discardableResult
+        private func resolveSlider() -> Bool {
             guard let volumeView else {
-                return
+                return false
             }
 
             let slider = volumeView.subviews.compactMap { $0 as? UISlider }.first
             guard volumeSlider !== slider else {
-                return
+                return false
             }
 
             volumeSlider?.removeTarget(self, action: nil, for: .valueChanged)
             volumeSlider = slider
             volumeSlider?.addTarget(self, action: #selector(volumeSliderValueChanged), for: .valueChanged)
+            return true
         }
 
         @objc private func volumeSliderValueChanged(_ slider: UISlider) {

@@ -210,9 +210,11 @@ final class MatchTimerViewModel: ObservableObject {
 
     private func scheduleTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        let scheduledTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.tick()
         }
+        scheduledTimer.tolerance = 0.2
+        timer = scheduledTimer
     }
 
     private func tick() {
@@ -397,8 +399,15 @@ final class MatchTimerViewModel: ObservableObject {
     }
 
     private func updateDeviceVolumeState(_ outputVolume: Float) {
-        deviceVolume = min(max(outputVolume, 0), 1)
-        isDeviceVolumeMuted = deviceVolume <= 0.001
+        let normalizedVolume = min(max(outputVolume, 0), 1)
+        let isMuted = normalizedVolume <= 0.001
+
+        guard abs(deviceVolume - normalizedVolume) > 0.001 || isDeviceVolumeMuted != isMuted else {
+            return
+        }
+
+        deviceVolume = normalizedVolume
+        isDeviceVolumeMuted = isMuted
     }
 
     private func updateDeviceVolumeStateFromAudioSession(_ outputVolume: Float) {
@@ -406,9 +415,8 @@ final class MatchTimerViewModel: ObservableObject {
            let lastSystemVolume,
            lastSystemVolume > 0.001,
            let lastSystemVolumeUpdateDate,
-           Date().timeIntervalSince(lastSystemVolumeUpdateDate) < 4 {
-            deviceVolume = min(max(lastSystemVolume, 0), 1)
-            isDeviceVolumeMuted = false
+            Date().timeIntervalSince(lastSystemVolumeUpdateDate) < 4 {
+            updateDeviceVolumeState(lastSystemVolume)
             return
         }
 
