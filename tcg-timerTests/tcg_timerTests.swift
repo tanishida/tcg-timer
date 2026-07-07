@@ -5,14 +5,15 @@
 //  Created by hiroaki nishida on 2026/07/06.
 //
 
+import Foundation
 import Testing
 @testable import tcg_timer
 
 struct tcg_timerTests {
 
     @MainActor
-    @Test func alarmOptionsFollowMatchDuration() {
-        let timer = MatchTimerViewModel()
+    @Test func alarmOptionsFollowMatchDuration() throws {
+        let timer = try makeTimer()
 
         timer.durationMinutes = 1
 
@@ -22,23 +23,40 @@ struct tcg_timerTests {
         #expect(timer.alarm1Options.isEmpty)
         #expect(timer.alarm2Options.isEmpty)
         #expect(timer.alarm3Options.isEmpty)
+        #expect(timer.alarm1Minute == nil)
+        #expect(timer.alarm2Minute == nil)
+        #expect(timer.alarm3Minute == nil)
     }
 
     @MainActor
-    @Test func alarmOptionsStayOneMinuteApart() {
-        let timer = MatchTimerViewModel()
+    @Test func alarmOptionsStayOneMinuteApart() throws {
+        let timer = try makeTimer()
 
         timer.durationMinutes = 5
 
         #expect(timer.alarm1Options == [4, 3, 2, 1])
-        #expect(timer.alarm1Minute == 4)
-        #expect(timer.alarm2Minute == 3)
-        #expect(timer.alarm3Minute == 1)
+        #expect(timer.alarm1Minute == Optional(4))
+        #expect(timer.alarm2Minute == Optional(3))
+        #expect(timer.alarm3Minute == Optional(1))
     }
 
     @MainActor
-    @Test func timerResetsWhenDurationChanges() {
-        let timer = MatchTimerViewModel()
+    @Test func alarmsCanBeUnset() throws {
+        let timer = try makeTimer()
+
+        timer.alarm1Minute = nil
+
+        #expect(timer.alarm1Minute == nil)
+        #expect(timer.alarm2Minute == nil)
+        #expect(timer.alarm3Minute == nil)
+        #expect(timer.canUseAlarm1)
+        #expect(timer.canUseAlarm2 == false)
+        #expect(timer.canUseAlarm3 == false)
+    }
+
+    @MainActor
+    @Test func timerResetsWhenDurationChanges() throws {
+        let timer = try makeTimer()
 
         timer.durationMinutes = 12
 
@@ -47,8 +65,8 @@ struct tcg_timerTests {
     }
 
     @MainActor
-    @Test func finalAlertLoopsUntilStopped() {
-        let timer = MatchTimerViewModel()
+    @Test func finalAlertLoopsUntilStopped() throws {
+        let timer = try makeTimer()
 
         timer.finishMatchForTesting()
 
@@ -60,6 +78,36 @@ struct tcg_timerTests {
 
         #expect(timer.isFinalAlertPlaying == false)
         #expect(timer.shouldShowAlertStopButton == false)
+    }
+
+    @MainActor
+    @Test func timerSettingsPersistAcrossLaunches() throws {
+        let suiteName = "tcg-timer-tests-\(UUID().uuidString)"
+        let settingsStore = try #require(UserDefaults(suiteName: suiteName))
+        settingsStore.removePersistentDomain(forName: suiteName)
+
+        let timer = MatchTimerViewModel(settingsStore: settingsStore)
+        timer.durationMinutes = 12
+        timer.alarm1Minute = 8
+        timer.alarm2Minute = 4
+        timer.alarm3Minute = nil
+
+        let restoredTimer = MatchTimerViewModel(settingsStore: settingsStore)
+
+        #expect(restoredTimer.durationMinutes == 12)
+        #expect(restoredTimer.alarm1Minute == Optional(8))
+        #expect(restoredTimer.alarm2Minute == Optional(4))
+        #expect(restoredTimer.alarm3Minute == nil)
+        #expect(restoredTimer.remainingSeconds == 12 * 60)
+
+        settingsStore.removePersistentDomain(forName: suiteName)
+    }
+
+    private func makeTimer() throws -> MatchTimerViewModel {
+        let suiteName = "tcg-timer-tests-\(UUID().uuidString)"
+        let settingsStore = try #require(UserDefaults(suiteName: suiteName))
+        settingsStore.removePersistentDomain(forName: suiteName)
+        return MatchTimerViewModel(settingsStore: settingsStore)
     }
 
 }

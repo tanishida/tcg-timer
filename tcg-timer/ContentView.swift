@@ -5,8 +5,6 @@
 //  Created by hiroaki nishida on 2026/07/06.
 //
 
-import AVFoundation
-import Combine
 import SwiftUI
 
 struct ContentView: View {
@@ -14,26 +12,30 @@ struct ContentView: View {
     @StateObject private var timer = MatchTimerViewModel()
 
     var body: some View {
-        NavigationView {
-            ScrollView {
-                VStack(spacing: 24) {
-                    volumeWarning
-                    timerDisplay
-                    controls
-                    settings
-                }
-                .padding(20)
+        ScrollView {
+            VStack(spacing: 24) {
+                volumeWarning
+                timerDisplay
+                controls
+                settings
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle("TCG Timer")
+            .padding(20)
         }
-        .navigationViewStyle(.stack)
+        .background(Color(.systemGroupedBackground))
+        .background(
+            HiddenSystemVolumeView { volume in
+                timer.updateDeviceVolumeStateFromSystem(volume)
+            }
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+                .accessibilityHidden(true)
+        )
         .onAppear {
-            timer.refreshDeviceVolumeState()
+            timer.refreshDeviceVolumeStateAfterAppActivation()
         }
         .onChange(of: scenePhase) { newScenePhase in
             if newScenePhase == .active {
-                timer.refreshDeviceVolumeState()
+                timer.refreshDeviceVolumeStateAfterAppActivation()
             }
         }
     }
@@ -165,16 +167,18 @@ struct ContentView: View {
                     .font(.headline.monospacedDigit())
             }
 
-            Stepper(value: $timer.durationMinutes, in: 1...30) {
-                Text("最大30分まで")
-                    .foregroundStyle(.secondary)
-            }
+            Slider(
+                value: integerSliderBinding($timer.durationMinutes),
+                in: 1...30,
+                step: 1
+            )
+            .accessibilityValue("\(timer.durationMinutes)分")
         }
     }
 
     private func alarmPicker(
         title: String,
-        selection: Binding<Int>,
+        selection: Binding<Int?>,
         isEnabled: Bool,
         options: [Int],
         description: String
@@ -186,339 +190,87 @@ struct ContentView: View {
 
                 Spacer()
 
-                Text(isEnabled ? "残り\(selection.wrappedValue)分" : "設定不可")
+                Text(alarmSelectionText(selection.wrappedValue, isEnabled: isEnabled))
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(isEnabled ? .primary : .secondary)
             }
 
-            Picker(title, selection: selection) {
-                ForEach(options, id: \.self) { minute in
-                    Text("残り\(minute)分").tag(minute)
+            Toggle("通知する", isOn: optionalAlarmEnabledBinding(selection, options: options))
+                .disabled(!isEnabled)
+
+            if let minute = selection.wrappedValue {
+                if let range = sliderRange(for: options) {
+                    Slider(
+                        value: optionalIntegerSliderBinding(selection, fallback: minute),
+                        in: range,
+                        step: 1
+                    )
+                    .disabled(!isEnabled)
+                    .accessibilityValue("残り\(minute)分")
+                } else {
+                    Text("残り\(minute)分のみ設定できます")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .pickerStyle(.menu)
-            .disabled(!isEnabled)
-            .opacity(isEnabled ? 1 : 0.45)
 
             Text(description)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
-}
 
-final class MatchTimerViewModel: ObservableObject {
-    @Published var durationMinutes: Int = 30 {
-        didSet {
-            let boundedDuration = min(max(durationMinutes, 1), 30)
-            guard durationMinutes == boundedDuration else {
-                durationMinutes = boundedDuration
-                return
+    private func alarmSelectionText(_ minute: Int?, isEnabled: Bool) -> String {
+        guard isEnabled else {
+            return "設定不可"
+        }
+
+        guard let minute else {
+            return "未設定"
+        }
+
+        return "残り\(minute)分"
+    }
+
+    private func integerSliderBinding(_ value: Binding<Int>) -> Binding<Double> {
+        Binding(
+            get: {
+                Double(value.wrappedValue)
+            },
+            set: { newValue in
+                value.wrappedValue = Int(newValue.rounded())
             }
-
-            normalizeAlarmSelections()
-            reset()
-        }
+        )
     }
 
-    @Published var alarm1Minute: Int = 10 {
-        didSet {
-            normalizeAlarmSelections()
-        }
-    }
-
-    @Published var alarm2Minute: Int = 5 {
-        didSet {
-            normalizeAlarmSelections()
-        }
-    }
-
-    @Published var alarm3Minute: Int = 1 {
-        didSet {
-            normalizeAlarmSelections()
-        }
-    }
-
-    @Published private(set) var remainingSeconds: Int = 30 * 60
-    @Published private(set) var isRunning = false
-    @Published private(set) var isFinalAlertPlaying = false
-    @Published private(set) var isDeviceVolumeMuted = false
-
-    private var timer: Timer?
-    private var audioPlayer: AVAudioPlayer?
-    private var volumeObservation: NSKeyValueObservation?
-    private var routeChangeCancellable: AnyCancellable?
-    private var isAudioSessionConfigured = false
-    private var triggeredAlarmMinutes: Set<Int> = []
-    private var isNormalizing = false
-
-    var formattedRemainingTime: String {
-        let minutes = remainingSeconds / 60
-        let seconds = remainingSeconds % 60
-        return String(format: "%02d:%02d", minutes, seconds)
-    }
-
-    var statusText: String {
-        if remainingSeconds == 0 {
-            return "試合終了"
-        }
-
-        return isRunning ? "計測中" : "待機中"
-    }
-
-    var primaryActionTitle: String {
-        isRunning ? "一時停止" : "開始"
-    }
-
-    var shouldShowAlertStopButton: Bool {
-        remainingSeconds == 0 && isFinalAlertPlaying
-    }
-
-    var progress: Double {
-        let totalSeconds = max(durationMinutes * 60, 1)
-        return Double(totalSeconds - remainingSeconds) / Double(totalSeconds)
-    }
-
-    var canUseAlarm1: Bool {
-        !alarm1Options.isEmpty
-    }
-
-    var canUseAlarm2: Bool {
-        !alarm2Options.isEmpty
-    }
-
-    var canUseAlarm3: Bool {
-        !alarm3Options.isEmpty
-    }
-
-    var alarm1Options: [Int] {
-        guard durationMinutes >= 2 else {
-            return []
-        }
-
-        return Array((1...(durationMinutes - 1)).reversed())
-    }
-
-    var alarm2Options: [Int] {
-        guard canUseAlarm1, alarm1Minute >= 2 else {
-            return []
-        }
-
-        return Array((1...(alarm1Minute - 1)).reversed())
-    }
-
-    var alarm3Options: [Int] {
-        guard canUseAlarm2, alarm2Minute >= 2 else {
-            return []
-        }
-
-        return Array((1...(alarm2Minute - 1)).reversed())
-    }
-
-    init() {
-        normalizeAlarmSelections()
-        remainingSeconds = durationMinutes * 60
-        configureAudioSession()
-        startVolumeMonitoring()
-    }
-
-    func toggleRunning() {
-        isRunning ? pause() : start()
-    }
-
-    func start() {
-        stopFinalAlert()
-
-        guard remainingSeconds > 0 else {
-            reset()
-            return start()
-        }
-
-        isRunning = true
-        scheduleTimer()
-    }
-
-    func pause() {
-        timer?.invalidate()
-        timer = nil
-        isRunning = false
-    }
-
-    func reset() {
-        pause()
-        stopFinalAlert()
-        remainingSeconds = durationMinutes * 60
-        triggeredAlarmMinutes.removeAll()
-    }
-
-    func stopFinalAlert() {
-        audioPlayer?.stop()
-        audioPlayer = nil
-        isFinalAlertPlaying = false
-    }
-
-    func refreshDeviceVolumeState() {
-        configureAudioSession()
-        updateDeviceVolumeState(AVAudioSession.sharedInstance().outputVolume)
-    }
-
-    #if DEBUG
-    func finishMatchForTesting() {
-        remainingSeconds = 1
-        tick()
-    }
-    #endif
-
-    private func scheduleTimer() {
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            self?.tick()
-        }
-    }
-
-    private func tick() {
-        guard remainingSeconds > 0 else {
-            pause()
-            return
-        }
-
-        let previousRemainingSeconds = remainingSeconds
-        remainingSeconds -= 1
-        triggerAlarmsIfNeeded(from: previousRemainingSeconds, to: remainingSeconds)
-
-        if remainingSeconds == 0 {
-            pause()
-            playFinalAlertLoop()
-        }
-    }
-
-    private func triggerAlarmsIfNeeded(from previousSeconds: Int, to currentSeconds: Int) {
-        for minute in enabledAlarmMinutes {
-            let alarmSecond = minute * 60
-            guard previousSeconds > alarmSecond, currentSeconds <= alarmSecond else {
-                continue
+    private func optionalIntegerSliderBinding(_ value: Binding<Int?>, fallback: Int) -> Binding<Double> {
+        Binding(
+            get: {
+                Double(value.wrappedValue ?? fallback)
+            },
+            set: { newValue in
+                value.wrappedValue = Int(newValue.rounded())
             }
+        )
+    }
 
-            guard !triggeredAlarmMinutes.contains(minute) else {
-                continue
+    private func optionalAlarmEnabledBinding(_ value: Binding<Int?>, options: [Int]) -> Binding<Bool> {
+        Binding(
+            get: {
+                value.wrappedValue != nil
+            },
+            set: { isEnabled in
+                value.wrappedValue = isEnabled ? options.first : nil
             }
-
-            triggeredAlarmMinutes.insert(minute)
-            playLimitSound(for: minute)
-        }
+        )
     }
 
-    private var enabledAlarmMinutes: [Int] {
-        var minutes: [Int] = []
-
-        if canUseAlarm1 {
-            minutes.append(alarm1Minute)
+    private func sliderRange(for options: [Int]) -> ClosedRange<Double>? {
+        guard let minimum = options.min(), let maximum = options.max(), minimum < maximum else {
+            return nil
         }
 
-        if canUseAlarm2 {
-            minutes.append(alarm2Minute)
-        }
-
-        if canUseAlarm3 {
-            minutes.append(alarm3Minute)
-        }
-
-        return minutes
-    }
-
-    private func normalizeAlarmSelections() {
-        guard !isNormalizing else {
-            return
-        }
-
-        isNormalizing = true
-
-        if let firstAlarm = alarm1Options.first, !alarm1Options.contains(alarm1Minute) {
-            alarm1Minute = firstAlarm
-        }
-
-        if let secondAlarm = alarm2Options.first, !alarm2Options.contains(alarm2Minute) {
-            alarm2Minute = secondAlarm
-        }
-
-        if let thirdAlarm = alarm3Options.first, !alarm3Options.contains(alarm3Minute) {
-            alarm3Minute = thirdAlarm
-        }
-
-        isNormalizing = false
-    }
-
-    private func configureAudioSession() {
-        guard !isAudioSessionConfigured else {
-            return
-        }
-
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-            try AVAudioSession.sharedInstance().setActive(true)
-            isAudioSessionConfigured = true
-        } catch {
-            print("Failed to configure audio session: \(error.localizedDescription)")
-        }
-    }
-
-    private func startVolumeMonitoring() {
-        let audioSession = AVAudioSession.sharedInstance()
-        updateDeviceVolumeState(audioSession.outputVolume)
-        volumeObservation = audioSession.observe(\.outputVolume, options: [.new]) { [weak self] session, _ in
-            DispatchQueue.main.async {
-                self?.updateDeviceVolumeState(session.outputVolume)
-            }
-        }
-        routeChangeCancellable = NotificationCenter.default
-            .publisher(for: AVAudioSession.routeChangeNotification)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.refreshDeviceVolumeState()
-            }
-    }
-
-    private func updateDeviceVolumeState(_ outputVolume: Float) {
-        isDeviceVolumeMuted = outputVolume <= 0.001
-    }
-
-    private func playLimitSound(for minute: Int) {
-        configureAudioSession()
-        isFinalAlertPlaying = false
-
-        let fileName = "limit-\(minute)-min"
-        let soundURL = Bundle.main.url(forResource: fileName, withExtension: "mp3")
-            ?? Bundle.main.url(forResource: "alert-not-found", withExtension: "mp3")
-
-        guard let soundURL else {
-            return
-        }
-
-        do {
-            audioPlayer = try AVAudioPlayer(contentsOf: soundURL)
-            audioPlayer?.prepareToPlay()
-            audioPlayer?.play()
-        } catch {
-            print("Failed to play sound: \(error.localizedDescription)")
-        }
-    }
-
-    private func playFinalAlertLoop() {
-        configureAudioSession()
-        isFinalAlertPlaying = true
-
-        guard let soundURL = Bundle.main.url(forResource: "alert", withExtension: "mp3") else {
-            return
-        }
-
-        do {
-            audioPlayer = try AVAudioPlayer(contentsOf: soundURL)
-            audioPlayer?.numberOfLoops = -1
-            audioPlayer?.prepareToPlay()
-            audioPlayer?.play()
-        } catch {
-            print("Failed to play final alert: \(error.localizedDescription)")
-        }
+        return Double(minimum)...Double(maximum)
     }
 }
 
