@@ -65,6 +65,43 @@ struct tcg_timerTests {
     }
 
     @MainActor
+    @Test func durationIsClampedToFiftyMinutes() throws {
+        let timer = try makeTimer()
+
+        timer.durationMinutes = 60
+
+        #expect(timer.durationMinutes == 50)
+        #expect(timer.remainingSeconds == 50 * 60)
+        #expect(timer.alarm1Options.first == 30)
+    }
+
+    @MainActor
+    @Test func alarmOptionsAreCappedAtThirtyMinutes() throws {
+        let timer = try makeTimer()
+
+        timer.durationMinutes = 50
+
+        #expect(timer.alarm1Options.first == 30)
+        #expect(timer.alarm1Options.last == 1)
+        #expect(timer.alarm1Options.count == 30)
+    }
+
+    @MainActor
+    @Test func resetIsUnavailableWhenRemainingTimeMatchesDuration() throws {
+        let timer = try makeTimer()
+
+        #expect(timer.canResetTimer == false)
+
+        timer.finishMatchForTesting()
+
+        #expect(timer.canResetTimer)
+
+        timer.reset()
+
+        #expect(timer.canResetTimer == false)
+    }
+
+    @MainActor
     @Test func finalAlertLoopsUntilStopped() throws {
         let timer = try makeTimer()
 

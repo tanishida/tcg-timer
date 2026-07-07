@@ -11,9 +11,12 @@ import Foundation
 import UIKit
 
 final class MatchTimerViewModel: ObservableObject {
+    static let maximumDurationMinutes = 50
+    static let maximumAlarmMinute = 30
+
     @Published var durationMinutes: Int = 30 {
         didSet {
-            let boundedDuration = min(max(durationMinutes, 1), 30)
+            let boundedDuration = min(max(durationMinutes, 1), Self.maximumDurationMinutes)
             guard durationMinutes == boundedDuration else {
                 durationMinutes = boundedDuration
                 return
@@ -50,6 +53,7 @@ final class MatchTimerViewModel: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var isFinalAlertPlaying = false
     @Published private(set) var isDeviceVolumeMuted = false
+    @Published private(set) var deviceVolume: Float = 0
 
     private var timer: Timer?
     private var audioPlayer: AVAudioPlayer?
@@ -87,6 +91,10 @@ final class MatchTimerViewModel: ObservableObject {
         remainingSeconds == 0 && isFinalAlertPlaying
     }
 
+    var canResetTimer: Bool {
+        remainingSeconds != durationMinutes * 60
+    }
+
     var progress: Double {
         let totalSeconds = max(durationMinutes * 60, 1)
         return Double(totalSeconds - remainingSeconds) / Double(totalSeconds)
@@ -109,7 +117,8 @@ final class MatchTimerViewModel: ObservableObject {
             return []
         }
 
-        return Array((1...(durationMinutes - 1)).reversed())
+        let maximumAlarmMinute = min(durationMinutes - 1, Self.maximumAlarmMinute)
+        return Array((1...maximumAlarmMinute).reversed())
     }
 
     var alarm2Options: [Int] {
@@ -307,7 +316,7 @@ final class MatchTimerViewModel: ObservableObject {
     }
 
     private func clampLoadedSettings() {
-        durationMinutes = min(max(durationMinutes, 1), 30)
+        durationMinutes = min(max(durationMinutes, 1), Self.maximumDurationMinutes)
     }
 
     private func loadOptionalAlarmMinute(forKey key: String) -> Int? {
@@ -388,7 +397,8 @@ final class MatchTimerViewModel: ObservableObject {
     }
 
     private func updateDeviceVolumeState(_ outputVolume: Float) {
-        isDeviceVolumeMuted = outputVolume <= 0.001
+        deviceVolume = min(max(outputVolume, 0), 1)
+        isDeviceVolumeMuted = deviceVolume <= 0.001
     }
 
     private func updateDeviceVolumeStateFromAudioSession(_ outputVolume: Float) {
@@ -397,6 +407,7 @@ final class MatchTimerViewModel: ObservableObject {
            lastSystemVolume > 0.001,
            let lastSystemVolumeUpdateDate,
            Date().timeIntervalSince(lastSystemVolumeUpdateDate) < 4 {
+            deviceVolume = min(max(lastSystemVolume, 0), 1)
             isDeviceVolumeMuted = false
             return
         }
