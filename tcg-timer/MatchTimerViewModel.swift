@@ -6,11 +6,12 @@
 //
 
 import AVFoundation
+import AudioToolbox
 import Combine
 import Foundation
 import UIKit
 
-final class MatchTimerViewModel: ObservableObject {
+final class MatchTimerViewModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     static let maximumDurationMinutes = 50
     static let maximumAlarmMinute = 30
 
@@ -49,6 +50,30 @@ final class MatchTimerViewModel: ObservableObject {
         }
     }
 
+    @Published var alarm1VibrationEnabled = false {
+        didSet {
+            saveSettings()
+        }
+    }
+
+    @Published var alarm2VibrationEnabled = false {
+        didSet {
+            saveSettings()
+        }
+    }
+
+    @Published var alarm3VibrationEnabled = false {
+        didSet {
+            saveSettings()
+        }
+    }
+
+    @Published var finalAlertVibrationEnabled = false {
+        didSet {
+            saveSettings()
+        }
+    }
+
     @Published private(set) var remainingSeconds: Int = 30 * 60
     @Published private(set) var isRunning = false
     @Published private(set) var isFinalAlertPlaying = false
@@ -57,6 +82,7 @@ final class MatchTimerViewModel: ObservableObject {
 
     private var timer: Timer?
     private var audioPlayer: AVAudioPlayer?
+    private var vibrationTimer: Timer?
     private var volumeObservation: NSKeyValueObservation?
     private var appActivationCancellable: AnyCancellable?
     private var routeChangeCancellable: AnyCancellable?
@@ -139,6 +165,7 @@ final class MatchTimerViewModel: ObservableObject {
 
     init(settingsStore: UserDefaults = .standard) {
         self.settingsStore = settingsStore
+        super.init()
         loadSettings()
         clampLoadedSettings()
         normalizeAlarmSelections()
@@ -177,8 +204,7 @@ final class MatchTimerViewModel: ObservableObject {
     }
 
     func stopFinalAlert() {
-        audioPlayer?.stop()
-        audioPlayer = nil
+        stopCurrentAudioPlayback()
         isFinalAlertPlaying = false
     }
 
@@ -267,6 +293,22 @@ final class MatchTimerViewModel: ObservableObject {
         return minutes
     }
 
+    private func vibrationEnabled(forAlarmMinute minute: Int) -> Bool {
+        if minute == alarm1Minute, canUseAlarm1 {
+            return alarm1VibrationEnabled
+        }
+
+        if minute == alarm2Minute, canUseAlarm2 {
+            return alarm2VibrationEnabled
+        }
+
+        if minute == alarm3Minute, canUseAlarm3 {
+            return alarm3VibrationEnabled
+        }
+
+        return false
+    }
+
     private func normalizeAlarmSelections() {
         guard !isNormalizing else {
             return
@@ -314,6 +356,22 @@ final class MatchTimerViewModel: ObservableObject {
             alarm3Minute = loadOptionalAlarmMinute(forKey: SettingsKey.alarm3Minute)
         }
 
+        if settingsStore.object(forKey: SettingsKey.alarm1VibrationEnabled) != nil {
+            alarm1VibrationEnabled = settingsStore.bool(forKey: SettingsKey.alarm1VibrationEnabled)
+        }
+
+        if settingsStore.object(forKey: SettingsKey.alarm2VibrationEnabled) != nil {
+            alarm2VibrationEnabled = settingsStore.bool(forKey: SettingsKey.alarm2VibrationEnabled)
+        }
+
+        if settingsStore.object(forKey: SettingsKey.alarm3VibrationEnabled) != nil {
+            alarm3VibrationEnabled = settingsStore.bool(forKey: SettingsKey.alarm3VibrationEnabled)
+        }
+
+        if settingsStore.object(forKey: SettingsKey.finalAlertVibrationEnabled) != nil {
+            finalAlertVibrationEnabled = settingsStore.bool(forKey: SettingsKey.finalAlertVibrationEnabled)
+        }
+
         isLoadingSettings = false
     }
 
@@ -335,6 +393,10 @@ final class MatchTimerViewModel: ObservableObject {
         settingsStore.set(alarm1Minute ?? 0, forKey: SettingsKey.alarm1Minute)
         settingsStore.set(alarm2Minute ?? 0, forKey: SettingsKey.alarm2Minute)
         settingsStore.set(alarm3Minute ?? 0, forKey: SettingsKey.alarm3Minute)
+        settingsStore.set(alarm1VibrationEnabled, forKey: SettingsKey.alarm1VibrationEnabled)
+        settingsStore.set(alarm2VibrationEnabled, forKey: SettingsKey.alarm2VibrationEnabled)
+        settingsStore.set(alarm3VibrationEnabled, forKey: SettingsKey.alarm3VibrationEnabled)
+        settingsStore.set(finalAlertVibrationEnabled, forKey: SettingsKey.finalAlertVibrationEnabled)
     }
 
     private enum SettingsKey {
@@ -342,6 +404,10 @@ final class MatchTimerViewModel: ObservableObject {
         static let alarm1Minute = "matchTimer.alarm1Minute"
         static let alarm2Minute = "matchTimer.alarm2Minute"
         static let alarm3Minute = "matchTimer.alarm3Minute"
+        static let alarm1VibrationEnabled = "matchTimer.alarm1VibrationEnabled"
+        static let alarm2VibrationEnabled = "matchTimer.alarm2VibrationEnabled"
+        static let alarm3VibrationEnabled = "matchTimer.alarm3VibrationEnabled"
+        static let finalAlertVibrationEnabled = "matchTimer.finalAlertVibrationEnabled"
     }
 
     private func configureAudioSession(forceActivate: Bool = false) {
@@ -396,6 +462,7 @@ final class MatchTimerViewModel: ObservableObject {
 
     deinit {
         cancelPendingVolumeRefreshes()
+        stopVibration()
     }
 
     private func updateDeviceVolumeState(_ outputVolume: Float) {
@@ -425,6 +492,7 @@ final class MatchTimerViewModel: ObservableObject {
 
     private func playLimitSound(for minute: Int) {
         configureAudioSession()
+        stopCurrentAudioPlayback()
         isFinalAlertPlaying = false
 
         let fileName = "limit-\(minute)-min"
@@ -437,8 +505,9 @@ final class MatchTimerViewModel: ObservableObject {
 
         do {
             audioPlayer = try AVAudioPlayer(contentsOf: soundURL)
+            audioPlayer?.delegate = self
             audioPlayer?.prepareToPlay()
-            audioPlayer?.play()
+            playCurrentAudioWithVibration(enabled: vibrationEnabled(forAlarmMinute: minute))
         } catch {
             print("Failed to play sound: \(error.localizedDescription)")
         }
@@ -446,6 +515,7 @@ final class MatchTimerViewModel: ObservableObject {
 
     private func playFinalAlertLoop() {
         configureAudioSession()
+        stopCurrentAudioPlayback()
         isFinalAlertPlaying = true
 
         guard let soundURL = Bundle.main.url(forResource: "alert", withExtension: "mp3") else {
@@ -454,11 +524,66 @@ final class MatchTimerViewModel: ObservableObject {
 
         do {
             audioPlayer = try AVAudioPlayer(contentsOf: soundURL)
+            audioPlayer?.delegate = self
             audioPlayer?.numberOfLoops = -1
             audioPlayer?.prepareToPlay()
-            audioPlayer?.play()
+            playCurrentAudioWithVibration(enabled: finalAlertVibrationEnabled)
         } catch {
             print("Failed to play final alert: \(error.localizedDescription)")
         }
+    }
+
+    private func playCurrentAudioWithVibration(enabled isVibrationEnabled: Bool) {
+        guard audioPlayer?.play() == true else {
+            stopVibration()
+            return
+        }
+
+        if isVibrationEnabled {
+            startVibration()
+        } else {
+            stopVibration()
+        }
+    }
+
+    private func stopCurrentAudioPlayback() {
+        audioPlayer?.stop()
+        audioPlayer?.delegate = nil
+        audioPlayer = nil
+        stopVibration()
+    }
+
+    private func startVibration() {
+        stopVibration()
+        AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+
+        let scheduledTimer = Timer.scheduledTimer(withTimeInterval: 0.85, repeats: true) { _ in
+            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+        }
+        scheduledTimer.tolerance = 0.1
+        vibrationTimer = scheduledTimer
+    }
+
+    private func stopVibration() {
+        vibrationTimer?.invalidate()
+        vibrationTimer = nil
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        guard player === audioPlayer else {
+            return
+        }
+
+        audioPlayer = nil
+        stopVibration()
+    }
+
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        guard player === audioPlayer else {
+            return
+        }
+
+        audioPlayer = nil
+        stopVibration()
     }
 }

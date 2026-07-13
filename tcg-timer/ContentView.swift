@@ -164,6 +164,11 @@ struct ContentView: View {
     private var settings: some View {
         VStack(spacing: 16) {
             durationPicker
+            vibrationToggle(
+                title: "試合終了バイブ",
+                isOn: $timer.finalAlertVibrationEnabled,
+                isEnabled: true
+            )
 
             Divider()
                 .overlay(Color.white.opacity(0.18))
@@ -171,6 +176,7 @@ struct ContentView: View {
             alarmPicker(
                 title: "アラーム1",
                 selection: $timer.alarm1Minute,
+                vibrationEnabled: $timer.alarm1VibrationEnabled,
                 isEnabled: timer.canUseAlarm1,
                 options: timer.alarm1Options
             )
@@ -178,6 +184,7 @@ struct ContentView: View {
             alarmPicker(
                 title: "アラーム2",
                 selection: $timer.alarm2Minute,
+                vibrationEnabled: $timer.alarm2VibrationEnabled,
                 isEnabled: timer.canUseAlarm2,
                 options: timer.alarm2Options,
                 displayOptions: timer.alarm2Options.isEmpty ? timer.alarm1Options : timer.alarm2Options
@@ -186,6 +193,7 @@ struct ContentView: View {
             alarmPicker(
                 title: "アラーム3",
                 selection: $timer.alarm3Minute,
+                vibrationEnabled: $timer.alarm3VibrationEnabled,
                 isEnabled: timer.canUseAlarm3,
                 options: timer.alarm3Options,
                 displayOptions: fallbackAlarm3DisplayOptions
@@ -250,6 +258,7 @@ struct ContentView: View {
     private func alarmPicker(
         title: String,
         selection: Binding<Int?>,
+        vibrationEnabled: Binding<Bool>,
         isEnabled: Bool,
         options: [Int],
         displayOptions: [Int]? = nil
@@ -274,6 +283,12 @@ struct ContentView: View {
                 .disabled(!isEnabled)
                 .tint(timer.isDeviceVolumeMuted ? TCGTheme.warning : TCGTheme.teal)
 
+            vibrationToggle(
+                title: "バイブ",
+                isOn: vibrationEnabled,
+                isEnabled: isEnabled && selection.wrappedValue != nil
+            )
+
             if let range = sliderRange(for: sliderOptions), let fallback = sliderOptions.first {
                 Slider(
                     value: optionalIntegerSliderBinding(selection, fallback: fallback),
@@ -295,6 +310,21 @@ struct ContentView: View {
             }
 
         }
+    }
+
+    private func vibrationToggle(
+        title: String,
+        isOn: Binding<Bool>,
+        isEnabled: Bool
+    ) -> some View {
+        Toggle(isOn: isOn) {
+            Label(title, systemImage: isOn.wrappedValue ? "waveform" : "iphone")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(isEnabled ? .white.opacity(0.82) : .white.opacity(0.42))
+        }
+        .disabled(!isEnabled)
+        .tint(timer.isDeviceVolumeMuted ? TCGTheme.warning : TCGTheme.teal)
+        .accessibilityLabel(title)
     }
 
     private func alarmSelectionText(_ minute: Int?, isEnabled: Bool) -> String {

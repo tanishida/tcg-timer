@@ -128,6 +128,10 @@ struct tcg_timerTests {
         timer.alarm1Minute = 8
         timer.alarm2Minute = 4
         timer.alarm3Minute = nil
+        timer.alarm1VibrationEnabled = true
+        timer.alarm2VibrationEnabled = false
+        timer.alarm3VibrationEnabled = true
+        timer.finalAlertVibrationEnabled = true
 
         let restoredTimer = MatchTimerViewModel(settingsStore: settingsStore)
 
@@ -135,6 +139,10 @@ struct tcg_timerTests {
         #expect(restoredTimer.alarm1Minute == Optional(8))
         #expect(restoredTimer.alarm2Minute == Optional(4))
         #expect(restoredTimer.alarm3Minute == nil)
+        #expect(restoredTimer.alarm1VibrationEnabled)
+        #expect(restoredTimer.alarm2VibrationEnabled == false)
+        #expect(restoredTimer.alarm3VibrationEnabled)
+        #expect(restoredTimer.finalAlertVibrationEnabled)
         #expect(restoredTimer.remainingSeconds == 12 * 60)
 
         settingsStore.removePersistentDomain(forName: suiteName)
